@@ -1,0 +1,68 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Read version from tag
+        id: version
+        shell: bash
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if [[ ! "$TAG" =~ ^v[0-9]+(\.[0-9]+){1,3}$ ]]; then
+            echo "Tag '$TAG' muss wie v1.0.0 aussehen (nur Zahlen)."
+            exit 1
+          fi
+          VERSION="${TAG#v}"
+          IFS='.' read -r MAJOR MINOR PATCH REST <<< "${VERSION}.0.0.0"
+          CODE=$((10#$MAJOR * 10000 + 10#$MINOR * 100 + 10#$PATCH))
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
+          echo "Version: $VERSION (Code $CODE)"
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.9
+
+      - name: Run unit tests
+        run: gradle testDebugUnitTest -PversionName=${{ steps.version.outputs.version }} -PversionCode=${{ steps.version.outputs.code }}
+
+      - name: Build signed debug APK
+        run: gradle assembleDebug -PversionName=${{ steps.version.outputs.version }} -PversionCode=${{ steps.version.outputs.code }}
+
+      - name: Rename APK
+        shell: bash
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk "Kamera-${{ steps.version.outputs.version }}.apk"
+          ls -lh "Kamera-${{ steps.version.outputs.version }}.apk"
+
+      - name: Publish GitHub release with APK
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Kamera v${{ steps.version.outputs.version }}
+          tag_name: ${{ github.ref_name }}
+          body: |
+            Kamera v${{ steps.version.outputs.version }}
+
+            Debug-APK zum direkten Installieren auf dem Handy.
+            Download: `Kamera-${{ steps.version.outputs.version }}.apk` unten bei "Assets".
+          files: Kamera-${{ steps.version.outputs.version }}.apk
+          fail_on_unmatched_files: true
